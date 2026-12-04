@@ -2,9 +2,14 @@
 
 > **Unofficial integration.** Not affiliated with or endorsed by Liebherr. See the [disclaimer](#disclaimer).
 
-Local polling integration for Liebherr Professional fridges and freezers with a
-**SmartModule**, using the appliance's own REST API on port 8080. No cloud,
-no SmartMonitoring licence.
+Local polling integration for Liebherr Professional (commercial) fridges and
+freezers with a **SmartModule**, using the appliance's own REST API (the
+LocalAPI) on port 8080. No cloud, no SmartMonitoring licence.
+
+Monitor temperature, humidity, door and alarm states (high/low temperature,
+door open, power failure) for logging and alerts, and change the target
+temperature, SuperCool / SuperFrost, eco mode and alarm settings from Home
+Assistant, where the appliance's API allows it.
 
 Developed against a BRPSvh 6501 (SmartModule firmware 3.2.4.0). Every change is
 tested in CI against the Home Assistant release pinned in `requirements_test.txt`,
