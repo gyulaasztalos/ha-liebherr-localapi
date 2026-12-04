@@ -10,6 +10,7 @@
     "every weekend"
   ],
   "platformAutomerge": false,
+  "rebaseWhen": "conflicted",
   "packageRules": [
     {
       "description": "Minor, patch, pin and digest updates merge themselves once Tests and Validate pass; majors stay PR-only",
