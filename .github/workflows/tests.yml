@@ -45,7 +45,7 @@ jobs:
         with:
           persist-credentials: false
       # Third-party action, so pinned by commit; Renovate updates SHA and comment
-      - uses: Booyaka101/hass-breakage-radar@ebe1d3ba247f647ab827d003b0b202ba40e518bb # v1.25.0
+      - uses: Booyaka101/hass-breakage-radar@60e60e53d1fbf409b7b16aa7c1f79d9cf6a5ea21 # v1.27.0
         with:
           fail-on: any
           python-version: "3.14"
