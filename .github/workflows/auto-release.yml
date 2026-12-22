@@ -36,6 +36,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       MANIFEST: custom_components/liebherr_localapi/manifest.json
+      # Author of the version bump commits
+      BOT_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -51,35 +53,69 @@ jobs:
           then
             echo "Commit ${GITHUB_SHA} did not come from a merged pull request, so no release."
           fi
+
+          # The run of an earlier merge releases everything on main by then, which
+          # can include this merge
+          PREVIOUS_TAG="$(git describe --tags --abbrev=0 --match 'v*' 2> /dev/null || true)"
+          if [ -n "${PR_NUMBER}" ] && [ -n "${PREVIOUS_TAG}" ] \
+            && git diff --quiet "${PREVIOUS_TAG}" HEAD -- custom_components README.md hacs.json
+          then
+            echo "${PREVIOUS_TAG} already contains pull request ${PR_NUMBER}, so no release."
+            PR_NUMBER=""
+          fi
           echo "number=${PR_NUMBER}" >> "${GITHUB_OUTPUT}"
 
-      # HACS expects a release to be cut only after validation has passed
-      - name: Wait for Validate and Tests on the merge commit
+      # HACS expects a release to be cut only after validation has passed. The
+      # release contains everything on main, which can be more than the merge that
+      # started this run, so wait for the checks of the commit being released.
+      - name: Wait for Validate and Tests on the commit to release
         if: steps.pr.outputs.number != ''
         run: |
-          for WORKFLOW in Validate Tests
+          CHECKED=""
+          while true
           do
-            # Those runs start together with this one; give them time to register
-            RUN_ID=""
-            for ATTEMPT in 1 2 3 4 5 6 7 8 9 10 11 12
+            # main may have moved, before this run started or during the wait
+            git fetch --quiet origin main
+            git reset --quiet --hard FETCH_HEAD
+
+            # Version bumps by this workflow start no checks and change only the
+            # version: look at the commit below them
+            TARGET="$(git rev-parse HEAD)"
+            while [ "$(git show -s --format=%ae "${TARGET}")" = "${BOT_EMAIL}" ]
             do
-              RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --commit "${GITHUB_SHA}" \
-                --workflow "${WORKFLOW}" --event push --json databaseId --jq '.[0].databaseId // empty')"
-              if [ -n "${RUN_ID}" ]
-              then
-                break
-              fi
-              sleep 10
+              TARGET="$(git rev-parse "${TARGET}^")"
             done
 
-            if [ -z "${RUN_ID}" ]
+            if [ "${TARGET}" = "${CHECKED}" ]
             then
-              echo "::error::No ${WORKFLOW} run found for ${GITHUB_SHA}"
-              exit 1
+              break
             fi
 
-            echo "Waiting for ${WORKFLOW} run ${RUN_ID}"
-            gh run watch "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" --exit-status > /dev/null
+            for WORKFLOW in Validate Tests
+            do
+              # Those runs start together with this one; give them time to register
+              RUN_ID=""
+              for ATTEMPT in 1 2 3 4 5 6 7 8 9 10 11 12
+              do
+                RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --commit "${TARGET}" \
+                  --workflow "${WORKFLOW}" --event push --json databaseId --jq '.[0].databaseId // empty')"
+                if [ -n "${RUN_ID}" ]
+                then
+                  break
+                fi
+                sleep 10
+              done
+
+              if [ -z "${RUN_ID}" ]
+              then
+                echo "::error::No ${WORKFLOW} run found for ${TARGET}"
+                exit 1
+              fi
+
+              echo "Waiting for ${WORKFLOW} run ${RUN_ID} on ${TARGET}"
+              gh run watch "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" --exit-status > /dev/null
+            done
+            CHECKED="${TARGET}"
           done
 
       - name: Work out the version
@@ -123,11 +159,11 @@ jobs:
           fi
 
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email "${BOT_EMAIL}"
           git commit -am "Release ${NEW_VERSION} (#${PR_NUMBER})"
 
-          # main may have moved since checkout; replay the bump on top of it
-          git pull --rebase origin main
+          # Rejected if main moved in the last seconds: better to fail here (and be
+          # run again) than to release a commit whose checks have not passed
           git push origin HEAD:main
 
       - name: Write the release notes
