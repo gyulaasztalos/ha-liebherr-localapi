@@ -119,6 +119,8 @@ own test harness:
 
 ```bash
 pip install -r requirements_test.txt
+# Then the dependency versions that Home Assistant release ships with, as CI does
+pip install -r requirements_test.txt -c "$(python -c 'import homeassistant; print(homeassistant.__path__[0])')/package_constraints.txt"
 pytest
 ```
 

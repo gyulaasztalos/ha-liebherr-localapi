@@ -37,6 +37,16 @@ async def test_timeout_names_the_error(
         await client.appliance_state()
 
 
+async def test_get_rejects_invalid_json(
+    client: LiebherrClient, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A page that is not JSON is a LocalAPI error."""
+    aioclient_mock.get(f"{BASE_URL}/appliance/info", text="<html></html>")
+
+    with pytest.raises(LiebherrError, match="invalid JSON"):
+        await client.appliance_info()
+
+
 @pytest.mark.parametrize("body", [[], "ok", 1])
 async def test_get_rejects_non_object(
     client: LiebherrClient, aioclient_mock: AiohttpClientMocker, body
@@ -48,11 +58,12 @@ async def test_get_rejects_non_object(
         await client.appliance_info()
 
 
-async def test_allowed_methods_unregistered_route(
-    client: LiebherrClient, aioclient_mock: AiohttpClientMocker
+@pytest.mark.parametrize("status", [404, 405, 406])
+async def test_allowed_methods_unusable_route(
+    client: LiebherrClient, aioclient_mock: AiohttpClientMocker, status: int
 ) -> None:
-    """404 means the firmware does not register the route."""
-    aioclient_mock.options(f"{BASE_URL}/zones/0/supercool", status=404)
+    """The firmware does not register the route, or the appliance lacks the feature."""
+    aioclient_mock.options(f"{BASE_URL}/zones/0/supercool", status=status)
 
     assert await client.allowed_methods("zones/0/supercool") == frozenset()
 

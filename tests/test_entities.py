@@ -8,6 +8,7 @@ from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
     async_fire_time_changed,
+    mock_restore_cache_with_extra_data,
 )
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
@@ -21,8 +22,9 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 
 from .conftest import BASE_URL, FakeAppliance
@@ -80,6 +82,83 @@ async def test_alarm_confirmed_attribute(
     door_alarm = hass.states.get(f"binary_sensor.{PREFIX}_door_alarm")
     assert door_alarm.state == STATE_ON
     assert door_alarm.attributes["confirmed"] is True
+
+
+async def test_missing_fields_are_unknown(
+    hass: HomeAssistant,
+    appliance: FakeAppliance,
+    serve,
+    setup_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A field the appliance leaves out is unknown, not "closed" or "no alarm"."""
+    appliance.zone_state = {"temperature": appliance.zone_state["temperature"]}
+    appliance.state = {"state": 4}
+    serve()
+    await _poll(hass, freezer)
+
+    states = {
+        state.entity_id: state.state for state in hass.states.async_all("binary_sensor")
+    }
+    assert len(states) == 11
+    assert set(states.values()) == {STATE_UNKNOWN}
+    assert hass.states.get(f"sensor.{PREFIX}_failure_codes").state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("failure_alarm", "expected"),
+    [
+        ({"state": 1, "codes": [12, 34]}, "12, 34"),
+        ({"state": 0}, "none"),
+        ({"state": 1}, STATE_UNKNOWN),
+    ],
+    ids=["codes", "no-failure-without-codes", "failure-without-codes"],
+)
+async def test_failure_codes(
+    hass: HomeAssistant,
+    appliance: FakeAppliance,
+    serve,
+    setup_integration: MockConfigEntry,
+    *,
+    freezer: FrozenDateTimeFactory,
+    failure_alarm: dict,
+    expected: str,
+) -> None:
+    """Codes are listed; "none" needs the appliance to say there is no failure."""
+    appliance.state["failureAlarm"] = failure_alarm
+    serve()
+    await _poll(hass, freezer)
+
+    assert hass.states.get(f"sensor.{PREFIX}_failure_codes").state == expected
+
+
+async def test_other_appliance_after_outage(
+    hass: HomeAssistant,
+    appliance: FakeAppliance,
+    serve,
+    setup_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """After an outage, another appliance on the same address is not read as ours."""
+    entity_id = f"sensor.{PREFIX}_temperature"
+    serial = appliance.info["serialNo"]
+
+    appliance.state_status = 504
+    serve()
+    await _poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    appliance.state_status = 200
+    appliance.info["serialNo"] = "11.111.111.1"
+    serve()
+    for _ in range(2):
+        await _poll(hass, freezer)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    appliance.info["serialNo"] = serial
+    serve()
+    await _poll(hass, freezer)
+    assert float(hass.states.get(entity_id).state) == 4.9375
 
 
 async def test_temperature_published_every_poll(
@@ -172,6 +251,95 @@ async def test_door_alarm_delay_written_and_shown(
     assert float(hass.states.get(entity_id).state) == 90
 
 
+async def test_door_alarm_delay_restored(
+    hass: HomeAssistant, config_entry: MockConfigEntry, serve
+) -> None:
+    """The last written door alarm delay survives a restart."""
+    entity_id = f"number.{PREFIX}_door_alarm_delay"
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(entity_id, "90"),
+                {
+                    "native_max_value": 255,
+                    "native_min_value": 0,
+                    "native_step": 1,
+                    "native_unit_of_measurement": "s",
+                    "native_value": 90,
+                },
+            )
+        ],
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert float(hass.states.get(entity_id).state) == 90
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_set_alarm_repeat_time(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The temperature alarm repeat time is written in minutes."""
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {
+            ATTR_ENTITY_ID: f"number.{PREFIX}_temperature_alarm_repeat_time",
+            "value": 30,
+        },
+        blocking=True,
+    )
+    assert _calls(aioclient_mock, "PUT", "zones/0/temperature/alarm/refresh-time") == [
+        {"value": 30}
+    ]
+
+
+async def test_humidity_controls(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    appliance: FakeAppliance,
+    serve,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Humidity setpoint and humidifier mode are shown and written."""
+    appliance.zone_info["caps"] |= {"humidity": 1, "humidifier": 1}
+    appliance.zone_info["humidity"] = {"min": 40, "max": 80}
+    appliance.zone_state["humidity"] = {"setpoint": 60, "displayed": 58}
+    appliance.zone_state["humidifier"] = {"mode": 1}
+    appliance.routes |= {
+        ("PUT", "zones/0/humidity"),
+        ("PUT", "zones/0/humidifier/mode"),
+    }
+    serve()
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    humidity = hass.states.get(f"number.{PREFIX}_target_humidity")
+    assert float(humidity.state) == 60
+    assert humidity.attributes["min"] == 40
+    assert humidity.attributes["max"] == 80
+    assert hass.states.get(f"select.{PREFIX}_humidifier").state == "low"
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {ATTR_ENTITY_ID: humidity.entity_id, "value": 65},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {ATTR_ENTITY_ID: f"select.{PREFIX}_humidifier", "option": "high"},
+        blocking=True,
+    )
+    assert _calls(aioclient_mock, "PUT", "zones/0/humidity") == [{"value": 65}]
+    assert _calls(aioclient_mock, "PUT", "zones/0/humidifier/mode") == [{"state": 3}]
+
+
 @pytest.mark.usefixtures("setup_integration")
 async def test_acoustic_alarm_switch(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
@@ -248,6 +416,61 @@ async def test_confirm_without_unconfirmed_alarm_is_a_no_op(
     assert not _calls(
         aioclient_mock, "DELETE", "zones/0/alarm/power-failure-alarm/upper"
     )
+
+
+@pytest.mark.parametrize(
+    ("polled", "current", "sent"),
+    [(0, 1, 1), (1, 0, 0)],
+    ids=["started-since-poll", "cleared-since-poll"],
+)
+async def test_confirm_uses_the_current_alarm_state(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    appliance: FakeAppliance,
+    serve,
+    config_entry: MockConfigEntry,
+    *,
+    polled: int,
+    current: int,
+    sent: int,
+) -> None:
+    """The press acts on the alarm as it is now, not as of the last poll."""
+    appliance.zone_state["doorAlarm"]["state"] = polled
+    serve()
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    appliance.zone_state["doorAlarm"]["state"] = current
+    serve()
+    await hass.services.async_call(
+        "button",
+        "press",
+        {ATTR_ENTITY_ID: f"button.{PREFIX}_confirm_door_alarm"},
+        blocking=True,
+    )
+    assert len(_calls(aioclient_mock, "DELETE", "zones/0/door/alarm")) == sent
+
+
+async def test_confirm_fails_when_state_cannot_be_read(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    appliance: FakeAppliance,
+    serve,
+    setup_integration: MockConfigEntry,
+) -> None:
+    """Without the current state, the press fails instead of claiming success."""
+    appliance.state_status = 504
+    serve()
+
+    with pytest.raises(HomeAssistantError, match="HTTP 504"):
+        await hass.services.async_call(
+            "button",
+            "press",
+            {ATTR_ENTITY_ID: f"button.{PREFIX}_confirm_door_alarm"},
+            blocking=True,
+        )
+    assert not _calls(aioclient_mock, "DELETE", "zones/0/door/alarm")
 
 
 async def test_rejected_write_raises(

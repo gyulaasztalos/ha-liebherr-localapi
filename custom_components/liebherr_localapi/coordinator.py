@@ -56,9 +56,7 @@ class LiebherrCoordinator(DataUpdateCoordinator[LiebherrData]):
     async def _async_setup(self) -> None:
         """Read identity, zone ranges and the routes this firmware serves."""
         try:
-            self.info = await self.client.appliance_info()
-            if not self.info.get("serialNo"):
-                raise LiebherrError("GET /appliance/info: no serial number")
+            self.info = await self._async_read_info()
             zones = self.info.get("zones", 1)
             zone_count = len(zones) if isinstance(zones, list) else int(zones)
             for zone in range(zone_count):
@@ -76,9 +74,29 @@ class LiebherrCoordinator(DataUpdateCoordinator[LiebherrData]):
             raise UpdateFailed(str(err)) from err
         _LOGGER.debug("Routes served by %s: %s", self.info.get("name"), self.routes)
 
+    async def _async_read_info(self) -> dict[str, Any]:
+        """Read the appliance description, making sure it is the right appliance.
+
+        After an address change another appliance can answer on this one's address.
+        Its values must not end up under this appliance's entities.
+        """
+        info = await self.client.appliance_info()
+        if not info.get("serialNo"):
+            raise LiebherrError("GET /appliance/info: no serial number")
+        if info["serialNo"] != self.config_entry.unique_id:
+            raise LiebherrError(
+                "a different appliance answers at this address (its serial number "
+                "does not match); set the new address with Reconfigure"
+            )
+        return info
+
     async def _async_update_data(self) -> LiebherrData:
         """Fetch appliance and zone state."""
         try:
+            # The state documents carry no serial number. An address changes hands
+            # while the appliance is offline, so check again after an outage.
+            if not self.last_update_success:
+                await self._async_read_info()
             appliance = await self.client.appliance_state()
             zones = {
                 zone: await self.client.zone_state(zone) for zone in self.zone_info

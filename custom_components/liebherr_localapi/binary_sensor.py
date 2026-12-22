@@ -7,16 +7,19 @@ from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.components.binary_sensor import (
+    DOMAIN as BINARY_SENSOR_DOMAIN,
     BinarySensorDeviceClass,
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import LiebherrConfigEntry
-from .entity import LiebherrEntity, dig, supported
+from .entity import LiebherrEntity, dig, supported, unique_id
 
 # Alarm states: 0 inactive, 1 active, 2 active and confirmed
 ALARM_CONFIRMED = 2
@@ -30,11 +33,32 @@ class LiebherrBinarySensorDescription(BinarySensorEntityDescription):
     cap: str | None = None
     # Top-level field or path whose presence marks the feature as supported
     state_key: str | tuple[str, ...] | None = None
-    value_fn: Callable[[dict[str, Any]], Any]
+    # None (unknown) when the appliance does not report the field
+    value_fn: Callable[[dict[str, Any]], bool | None]
     # Alarms report whether they have been confirmed on the appliance
     alarm_path: tuple[str, ...] | None = None
     # Only created when the firmware lacks the matching control route
     fallback_for: str | None = None
+
+
+def _is_one(*path: str) -> Callable[[dict[str, Any]], bool | None]:
+    """On when the field is 1, unknown when it is missing."""
+
+    def value(state: dict[str, Any]) -> bool | None:
+        raw = dig(state, *path)
+        return None if raw is None else raw == 1
+
+    return value
+
+
+def _is_not_zero(*path: str) -> Callable[[dict[str, Any]], bool | None]:
+    """On when the field is anything but 0, unknown when it is missing."""
+
+    def value(state: dict[str, Any]) -> bool | None:
+        raw = dig(state, *path)
+        return None if raw is None else raw != 0
+
+    return value
 
 
 def _alarm(key: str, *path: str, cap: str, zone: bool = True):
@@ -46,7 +70,7 @@ def _alarm(key: str, *path: str, cap: str, zone: bool = True):
         state_key=path,
         device_class=BinarySensorDeviceClass.PROBLEM,
         alarm_path=path,
-        value_fn=lambda s: (dig(s, *path) or 0) != 0,
+        value_fn=_is_not_zero(*path),
     )
 
 
@@ -57,7 +81,7 @@ BINARY_SENSORS: tuple[LiebherrBinarySensorDescription, ...] = (
         cap="door",
         state_key="door",
         device_class=BinarySensorDeviceClass.DOOR,
-        value_fn=lambda s: (s.get("door") or 0) != 0,
+        value_fn=_is_not_zero("door"),
     ),
     LiebherrBinarySensorDescription(
         key="cooling",
@@ -65,7 +89,7 @@ BINARY_SENSORS: tuple[LiebherrBinarySensorDescription, ...] = (
         zone=True,
         state_key="state",
         device_class=BinarySensorDeviceClass.RUNNING,
-        value_fn=lambda s: s.get("state") == 1,
+        value_fn=_is_one("state"),
     ),
     LiebherrBinarySensorDescription(
         key="manual_defrost",
@@ -74,7 +98,7 @@ BINARY_SENSORS: tuple[LiebherrBinarySensorDescription, ...] = (
         cap="manualDefrost",
         state_key="manualDefrost",
         device_class=BinarySensorDeviceClass.RUNNING,
-        value_fn=lambda s: s.get("manualDefrost") == 1,
+        value_fn=_is_one("manualDefrost"),
     ),
     _alarm("door_alarm", "doorAlarm", "state", cap="doorAlarm"),
     _alarm(
@@ -115,7 +139,7 @@ BINARY_SENSORS: tuple[LiebherrBinarySensorDescription, ...] = (
         state_key="acousticAlarm",
         entity_category=EntityCategory.DIAGNOSTIC,
         fallback_for="appliance/setting/acoustic-alarm",
-        value_fn=lambda s: s.get("acousticAlarm") == 1,
+        value_fn=_is_one("acousticAlarm"),
     ),
     LiebherrBinarySensorDescription(
         key="child_lock_state",
@@ -125,7 +149,7 @@ BINARY_SENSORS: tuple[LiebherrBinarySensorDescription, ...] = (
         state_key="childLock",
         entity_category=EntityCategory.DIAGNOSTIC,
         fallback_for="appliance/setting/child-lock",
-        value_fn=lambda s: s.get("childLock") == 1,
+        value_fn=_is_one("childLock"),
     ),
     LiebherrBinarySensorDescription(
         key="supercool_state",
@@ -135,7 +159,7 @@ BINARY_SENSORS: tuple[LiebherrBinarySensorDescription, ...] = (
         state_key="superCool",
         device_class=BinarySensorDeviceClass.RUNNING,
         fallback_for="zones/{zone}/supercool",
-        value_fn=lambda s: s.get("superCool") == 1,
+        value_fn=_is_one("superCool"),
     ),
     LiebherrBinarySensorDescription(
         key="superfrost_state",
@@ -145,7 +169,7 @@ BINARY_SENSORS: tuple[LiebherrBinarySensorDescription, ...] = (
         state_key="superFrost",
         device_class=BinarySensorDeviceClass.RUNNING,
         fallback_for="zones/{zone}/superfrost",
-        value_fn=lambda s: s.get("superFrost") == 1,
+        value_fn=_is_one("superFrost"),
     ),
 )
 
@@ -157,6 +181,7 @@ async def async_setup_entry(
 ) -> None:
     """Create binary sensors for supported features."""
     coordinator = entry.runtime_data
+    registry = er.async_get(hass)
     entities: list[LiebherrBinarySensor] = []
     for description in BINARY_SENSORS:
         scopes = list(coordinator.zone_info) if description.zone else [None]
@@ -168,6 +193,14 @@ async def async_setup_entry(
             if description.fallback_for and coordinator.has_route(
                 "PUT", description.fallback_for.format(zone=scope)
             ):
+                # The control replaces the fallback. One registered before the
+                # firmware served the route would stay behind as unavailable.
+                if entity_id := registry.async_get_entity_id(
+                    BINARY_SENSOR_DOMAIN,
+                    DOMAIN,
+                    unique_id(coordinator, description.key, scope),
+                ):
+                    registry.async_remove(entity_id)
                 continue
             entities.append(LiebherrBinarySensor(coordinator, description, scope))
     async_add_entities(entities)
@@ -184,9 +217,9 @@ class LiebherrBinarySensor(LiebherrEntity, BinarySensorEntity):
         self.entity_description = description
 
     @property
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Current state."""
-        return bool(self.entity_description.value_fn(self.state_data))
+        return self.entity_description.value_fn(self.state_data)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:

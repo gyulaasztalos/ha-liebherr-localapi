@@ -113,11 +113,31 @@ async def test_user_flow_already_configured(
     assert result["reason"] == "already_configured"
 
 
+async def test_user_flow_without_serial_number(
+    hass: HomeAssistant, appliance: FakeAppliance, serve
+) -> None:
+    """An appliance description without a serial number shows invalid_response."""
+    del appliance.info["serialNo"]
+    serve()
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_response"}
+
+
 async def test_reconfigure_updates_host(
     hass: HomeAssistant, config_entry: MockConfigEntry, serve
 ) -> None:
     """Reconfigure keeps the entry and stores the new address."""
     config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry, data={CONF_HOST: "192.0.2.99", CONF_PORT: 8081}
+    )
 
     result = await config_entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
@@ -125,11 +145,11 @@ async def test_reconfigure_updates_host(
 
     with patch(SETUP_ENTRY, return_value=True):
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_HOST: HOST, CONF_PORT: PORT}
+            result["flow_id"], USER_INPUT
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert config_entry.data == {CONF_HOST: HOST, CONF_PORT: PORT}
+    assert config_entry.data == USER_INPUT
 
 
 async def test_reconfigure_rejects_other_appliance(
