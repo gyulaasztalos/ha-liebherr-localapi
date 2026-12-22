@@ -182,11 +182,13 @@ jobs:
           {
             echo "## Changes"
             echo
-            # Every commit since the last release, minus merge commits and the
+            # Commits since the last release that change something users get (the
+            # same paths that trigger this workflow), minus merge commits and the
             # bot's own version bumps
             git log "${RANGE}" --no-merges --reverse \
               --invert-grep --grep='^Release [0-9]' \
-              --pretty=format:'- %s (%h)'
+              --pretty=format:'- %s (%h)' \
+              -- custom_components README.md hacs.json
             echo
             if [ -n "${PREVIOUS_TAG}" ]
             then

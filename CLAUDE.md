@@ -108,8 +108,8 @@ Automatic (`auto-release.yml`): when a **merged PR** changes `custom_components/
 `README.md` or `hacs.json`, it waits for Tests and Validate on the newest commit on
 `main` (the release contains everything up to there), bumps the patch version in
 `manifest.json` (bot commit `Release X.Y.Z (#PR)`), tags `vX.Y.Z` and publishes a
-GitHub release listing the commit subjects since the previous tag. For
-minor/major, set `version` by hand in the PR. CI-only PRs and direct pushes to `main`
-don't release. `release.yml` handles tags pushed by hand and refuses a tag that doesn't
-match `manifest.json`. HACS/the Marketplace serve releases, so a change reaches users
-only through a release.
+GitHub release listing the subjects of the commits since the previous tag that touch
+those paths. For minor/major, set `version` by hand in the PR. CI-only PRs and direct
+pushes to `main` don't release. `release.yml` handles tags pushed by hand and refuses a
+tag that doesn't match `manifest.json`. HACS/the Marketplace serve releases, so a change
+reaches users only through a release.
