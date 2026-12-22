@@ -32,6 +32,13 @@ jobs:
           cache: pip
           cache-dependency-path: requirements_test.txt
       - run: pip install -r requirements_test.txt
+      # Home Assistant's dependencies have dependencies of their own that nothing
+      # above pins, so a new release of one can break the tests overnight. Use the
+      # versions this Home Assistant release ships with; they follow its updates.
+      - name: Use the dependency versions Home Assistant ships with
+        run: |
+          CONSTRAINTS="$(python -c 'import homeassistant; print(homeassistant.__path__[0])')/package_constraints.txt"
+          pip install -r requirements_test.txt -c "${CONSTRAINTS}"
       - run: pytest -p no:cacheprovider
 
   # Home Assistant APIs scheduled for removal. Pinned rules (no network), so only

@@ -15,6 +15,9 @@ version (`requirements_test.txt`, kept current by Renovate). Python ≥ 3.14.
 
 ```bash
 uv venv --python 3.14 .venv && VIRTUAL_ENV=.venv uv pip install -r requirements_test.txt -r requirements_lint.txt
+# Then the dependency versions this HA release ships with, as CI does: the first step
+# takes the newest of everything unpinned, which can break the test package
+VIRTUAL_ENV=.venv uv pip install -r requirements_test.txt -c .venv/lib/python3.14/site-packages/homeassistant/package_constraints.txt
 .venv/bin/pytest                                            # whole suite, < 2 s
 .venv/bin/pytest tests/test_entities.py::test_set_target_temperature   # one test
 .venv/bin/ruff check custom_components tests
