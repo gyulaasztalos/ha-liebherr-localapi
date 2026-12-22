@@ -27,8 +27,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiebherrConfigEntry) -> 
         async_get_clientsession(hass), entry.data[CONF_HOST], entry.data[CONF_PORT]
     )
     coordinator = LiebherrCoordinator(hass, entry, client)
-    await coordinator.async_config_entry_first_refresh()
+    # Set before the first refresh, so that diagnostics can show what was read
+    # when setup fails
     entry.runtime_data = coordinator
+    await coordinator.async_config_entry_first_refresh()
 
     # Register the appliance first: zone devices are its child devices, and a
     # parent must exist before its children

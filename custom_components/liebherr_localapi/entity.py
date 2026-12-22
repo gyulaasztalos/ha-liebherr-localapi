@@ -56,6 +56,12 @@ def zone_device(
     )
 
 
+def unique_id(coordinator: LiebherrCoordinator, key: str, zone: int | None) -> str:
+    """Registry id of an appliance entity, or of a zone entity."""
+    serial = coordinator.info["serialNo"]
+    return f"{serial}_{key}" if zone is None else f"{serial}_zone{zone}_{key}"
+
+
 class LiebherrEntity(CoordinatorEntity[LiebherrCoordinator]):
     """Entity bound to the appliance or one of its zones."""
 
@@ -67,12 +73,10 @@ class LiebherrEntity(CoordinatorEntity[LiebherrCoordinator]):
         """Initialize the entity."""
         super().__init__(coordinator)
         self.zone = zone
-        serial = coordinator.info["serialNo"]
+        self._attr_unique_id = unique_id(coordinator, key, zone)
         if zone is None:
-            self._attr_unique_id = f"{serial}_{key}"
             self._attr_device_info = appliance_device(coordinator)
         else:
-            self._attr_unique_id = f"{serial}_zone{zone}_{key}"
             self._attr_device_info = zone_device(coordinator, zone)
 
     @property

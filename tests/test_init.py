@@ -124,6 +124,24 @@ async def test_setup_retries_without_serial_number(
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+async def test_setup_retries_when_another_appliance_answers(
+    hass: HomeAssistant,
+    appliance: FakeAppliance,
+    config_entry: MockConfigEntry,
+    serve,
+) -> None:
+    """Another appliance on this address does not get its entities in this entry."""
+    appliance.info["serialNo"] = "11.111.111.1"
+    serve()
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert "different appliance" in config_entry.reason
+    assert not _entity_ids(hass, config_entry)
+
+
 async def test_real_appliance_entities(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -169,6 +187,27 @@ async def test_feature_rich_appliance_entities(
     assert hass.states.get("select.liebherr_brpsvh_6501_eco_mode").state == "eco_plus"
 
 
+async def test_fallback_removed_when_route_appears(
+    hass: HomeAssistant,
+    appliance: FakeAppliance,
+    serve,
+    setup_integration: MockConfigEntry,
+) -> None:
+    """A read-only sensor makes way for the switch new firmware allows."""
+    fallback = "binary_sensor.liebherr_brpsvh_6501_child_lock"
+    assert fallback in _entity_ids(hass, setup_integration)
+
+    appliance.routes.add(("PUT", "appliance/setting/child-lock"))
+    serve()
+    await hass.config_entries.async_reload(setup_integration.entry_id)
+    await hass.async_block_till_done()
+
+    assert _entity_ids(hass, setup_integration) == REAL_ENTITIES - {fallback} | {
+        "switch.liebherr_brpsvh_6501_child_lock"
+    }
+    assert hass.states.get(fallback) is None
+
+
 async def test_alarms_follow_state_when_caps_under_report(
     hass: HomeAssistant,
     appliance: FakeAppliance,
@@ -179,6 +218,8 @@ async def test_alarms_follow_state_when_caps_under_report(
     caps = appliance.zone_info["caps"]
     caps["emergencyAlarm"] = 0
     caps["doorAlarm"] = 0
+    caps["lowerTemperatureAlarm"] = 0
+    appliance.info["caps"]["failureAlarm"] = 0
     # Upper alarm: cap 0 and no state field, so it is really not there
     caps["upperTemperatureAlarm"] = 0
     del appliance.zone_state["temperatureAlarm"]["upper"]
@@ -193,7 +234,13 @@ async def test_alarms_follow_state_when_caps_under_report(
     assert "button.liebherr_brpsvh_6501_confirm_emergency_mode_alarm" in entities
     assert "binary_sensor.liebherr_brpsvh_6501_door_alarm" in entities
     assert "number.liebherr_brpsvh_6501_door_alarm_delay" in entities
+    assert "sensor.liebherr_brpsvh_6501_low_temperature_alarm_threshold" in entities
+    assert "sensor.liebherr_brpsvh_6501_low_temperature_alarm_delay" in entities
+    assert "sensor.liebherr_brpsvh_6501_failure_codes" in entities
     assert "binary_sensor.liebherr_brpsvh_6501_high_temperature_alarm" not in entities
+    assert (
+        "sensor.liebherr_brpsvh_6501_high_temperature_alarm_threshold" not in entities
+    )
     assert "button.liebherr_brpsvh_6501_confirm_high_temperature_alarm" not in entities
 
 

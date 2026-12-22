@@ -31,9 +31,20 @@ class LiebherrSensorDescription(SensorEntityDescription):
 
     zone: bool
     cap: str | None = None
-    state_key: str | None = None
+    # Top-level field or path whose presence marks the feature as supported
+    state_key: str | tuple[str, ...] | None = None
     value_fn: Callable[[dict[str, Any]], Any]
     temperature: bool = False
+
+
+def _failure_codes(state: dict[str, Any]) -> str | None:
+    """Active failure codes, "none", or None when the appliance reports neither."""
+    codes = dig(state, "failureAlarm", "codes")
+    if codes:
+        return ", ".join(map(str, codes))
+    if codes is None and dig(state, "failureAlarm", "state") != 0:
+        return None
+    return "none"
 
 
 SENSORS: tuple[LiebherrSensorDescription, ...] = (
@@ -65,6 +76,7 @@ SENSORS: tuple[LiebherrSensorDescription, ...] = (
         translation_key="upper_alarm_threshold",
         zone=True,
         cap="upperTemperatureAlarm",
+        state_key=("temperatureAlarm", "upper", "limit"),
         device_class=SensorDeviceClass.TEMPERATURE,
         entity_category=EntityCategory.DIAGNOSTIC,
         temperature=True,
@@ -78,6 +90,7 @@ SENSORS: tuple[LiebherrSensorDescription, ...] = (
         translation_key="lower_alarm_threshold",
         zone=True,
         cap="lowerTemperatureAlarm",
+        state_key=("temperatureAlarm", "lower", "limit"),
         device_class=SensorDeviceClass.TEMPERATURE,
         entity_category=EntityCategory.DIAGNOSTIC,
         temperature=True,
@@ -88,6 +101,7 @@ SENSORS: tuple[LiebherrSensorDescription, ...] = (
         translation_key="upper_alarm_delay",
         zone=True,
         cap="upperTemperatureAlarm",
+        state_key=("temperatureAlarm", "upper", "delay"),
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.MINUTES,
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -98,6 +112,7 @@ SENSORS: tuple[LiebherrSensorDescription, ...] = (
         translation_key="lower_alarm_delay",
         zone=True,
         cap="lowerTemperatureAlarm",
+        state_key=("temperatureAlarm", "lower", "delay"),
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.MINUTES,
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -108,10 +123,9 @@ SENSORS: tuple[LiebherrSensorDescription, ...] = (
         translation_key="failure_codes",
         zone=False,
         cap="failureAlarm",
+        state_key=("failureAlarm", "codes"),
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda s: (
-            ", ".join(map(str, dig(s, "failureAlarm", "codes") or [])) or "none"
-        ),
+        value_fn=_failure_codes,
     ),
 )
 

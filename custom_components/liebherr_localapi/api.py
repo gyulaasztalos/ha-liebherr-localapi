@@ -102,12 +102,13 @@ class LiebherrClient:
     async def allowed_methods(self, path: str) -> frozenset[str]:
         """Return the methods the firmware registers for a route.
 
-        404 means the route is not registered on this firmware. Any other error
-        (e.g. 504 while the appliance bus starts up) is raised, so setup retries
-        instead of leaving out the controls for that route until a reload.
+        404 means the route is not registered on this firmware, 406 that the
+        appliance lacks the feature. Any other error (e.g. 504 while the appliance
+        bus starts up) is raised, so setup retries instead of leaving out the
+        controls for that route until a reload.
         """
         response = await self._request("OPTIONS", path)
-        if response.status in (404, 405):
+        if response.status in (404, 405, 406):
             return frozenset()
         if response.status != 200:
             raise LiebherrResponseError("OPTIONS", path, response.status)

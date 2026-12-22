@@ -7,6 +7,7 @@ import logging
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import LiebherrConfigEntry
@@ -103,10 +104,18 @@ class LiebherrButton(LiebherrEntity, ButtonEntity):
         """Confirm the alarm, if there is an unconfirmed one.
 
         With no active alarm, or one already confirmed, the press succeeds without
-        contacting the appliance: confirming an alarm that has already cleared
-        makes it report the alarm as active-and-confirmed until its next state
-        update, which looks like a new alarm.
+        sending anything: confirming an alarm that has already cleared makes the
+        appliance report it as active-and-confirmed until its next state update,
+        which looks like a new alarm.
+
+        The last poll can be a whole scan interval old, so the state is read again
+        first: the alarm may have started or cleared since.
         """
+        await self.coordinator.async_refresh()
+        if not self.coordinator.last_update_success:
+            raise HomeAssistantError(
+                f"Could not read the alarm state: {self.coordinator.last_exception}"
+            )
         if dig(self.state_data, *self.entity_description.state_path) != ALARM_ACTIVE:
             _LOGGER.debug(
                 "%s: no unconfirmed alarm, nothing to confirm", self.entity_id
