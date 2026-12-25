@@ -32,6 +32,8 @@ hassfest only runs in CI (it needs an HA core checkout).
 The real appliance (owner's BRPSvh 6501) answers on `http://10.10.20.21:8080`, e.g.
 `curl -s 10.10.20.21:8080/zones/0/state | jq`. Treat it as production: it holds food
 under HACCP. Read freely, and never PUT/DELETE against it without the owner's go-ahead.
+One exception: an empty-body `PUT` to a `/zones/...` route, to probe its status code,
+needs no go-ahead. Elsewhere it does: on routes like `/net/lan` it can be a real command.
 
 ## Architecture
 
@@ -51,7 +53,8 @@ under HACCP. Read freely, and never PUT/DELETE against it without the owner's go
   2026.9; the parent is `coordinator.device_id`, registered first in
   `async_setup_entry`). `supported(cap, state_key)` is **cap flag == 1 OR field
   present in state**, because the caps under-report.
-- **Platforms are description-driven.** A **control** (switch/number/select/button) is
+- **Platforms are description-driven**, except `number.py`, which has one class per
+  number. A **control** (switch/number/select/button) is
   created only if `supported(...)` **and** its route is in `coordinator.routes`. Where
   the state field exists but the route doesn't, `binary_sensor.py` creates a read-only
   fallback (`fallback_for`), e.g. child lock on the BRPSvh 6501, and removes it from
@@ -77,8 +80,8 @@ under HACCP. Read freely, and never PUT/DELETE against it without the owner's go
 - The official spec is `https://developer.liebherr.com/apis/smartmodule-localapi/openapi.json`
   (login required; v1.22.10). `GET /api/info` returns that version from the appliance.
 - Status codes: **404** = route not registered on this firmware, **406** = route exists
-  but the appliance lacks the feature, **400** = route works but the body is wrong. An
-  empty-body `PUT` distinguishes them without changing anything.
+  but the appliance lacks the feature, **400** = route works but the body is wrong. On
+  `/zones/...` routes an empty-body `PUT` distinguishes them without changing anything.
 - Many undocumented routes are registered (they answer `OPTIONS`), e.g.
   `/zones/0/air-sensor`, `/zones/0/light`, `/zones/0/fan`, but every GET outside the
   four documented reads returns 404 "LocalAPI is currently deactivated", even with the
@@ -90,8 +93,8 @@ under HACCP. Read freely, and never PUT/DELETE against it without the owner's go
   The appliance menu (Settings → Alarms) takes them as an offset from the setpoint
   (factory ±3 K) and the absolute limit moves with the setpoint: setpoint 5 → 8/2,
   setpoint 3 → 6/0. The threshold sensors report them as is.
-- The physical appliance can have features its caps deny (SuperCool, humidity fan,
-  light). Check routes and ask the owner before calling a feature unsupported.
+- The physical appliance can have features its caps deny (e.g. SuperCool). Check routes
+  and ask the owner before calling a feature unsupported.
 
 ## Tests
 
